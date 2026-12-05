@@ -8,6 +8,18 @@ WARA uses **wavelet packet decomposition** (WPD) to separate acoustic attack int
 
 ![3-Level Wavelet Packet Decomposition](../figures/WPT-Tree-Structure.png){.lightbox width=90%}
 
+WARA first decomposes incoming IMU measurements into
+wavelet packets and uses CUSUM-based detectors to identify
+anomalous packets. It estimates attack interference from
+these packets and reconstructs the estimated interference
+in the time domain. Subtracting this estimate from the
+compromised measurements yields the recovered measurements,
+which are then supplied to the autopilot for state estimation
+and flight control.
+
+The detector configuration is described in
+[Detector Parameter Selection](detector-parameters.qmd).
+
 ## The Mallat Algorithm
 
 WPD is implemented via the **Mallat algorithm**, which performs fast level-wise transformations using a pair of low-pass ($h[\cdot]$) and high-pass ($g[\cdot]$) filter banks. Given an input sequence $x[\cdot]$ of length $N$ and filter length $F$, the decomposition produces two sequences of wavelet coefficients:
@@ -82,13 +94,24 @@ For each new sensor sample $\tilde{x}(t)$:
 **3. Online Reconstruction with Recovery**
 
 For each new sample from the primary IMU:
+
 1. Traverse the tree depth-first. At each leaf node:
-   - If the node is **anomalous and LF**: subtract the corresponding coefficient from a redundant IMU instance, cancelling out benign motion while preserving the attack residual
-   - If the node is **anomalous and HF**: zero out the coefficients (attack-only band)
-   - If the node is **attack-free**: preserve coefficients as-is
-2. When both children of a parent node are ready, reconstruct the parent's output via the Mallat synthesis equations (Eqs.2–3), propagating upward
-3. Read the recovered attack estimate $\hat{A}_P(t)$ from the root node's reconstruction buffer
-4. Return $\hat{x}_P(t) = \tilde{x}_P(t) - \hat{A}_P(t)$ — the recovered benign measurement
+   - If the node is **anomalous and LF**: subtract the
+     corresponding coefficient from a paired IMU to cancel
+     the shared motion component and estimate the attack
+     interference.
+   - If the node is **anomalous and HF**: retain the
+     coefficients to estimate the interference in this band.
+   - If the node is **attack-free**: set the coefficients
+     to zero to exclude benign signals from the estimated
+     attack interference.
+2. When both children of a parent node are ready,
+   reconstruct the parent's output via the Mallat
+   synthesis equations, propagating upward.
+3. Read the estimated attack interference $\hat{A}_P(t)$
+   from the root node's reconstruction buffer.
+4. Obtain the recovered measurement
+   $\hat{x}_P(t) = \tilde{x}_P(t) - \hat{A}_P(t)$.
 
 ## WPT Partition
 
@@ -117,6 +140,13 @@ The LF band is slightly broader than the motion signal band (0–5 Hz) to accura
 
 The assignment of level-6 wavelet packets depends on whether a redundant IMU instance is available:
 
-**Single-IMU mode:** Wavelet packets $w_{aaaddd}$ through $w_{aaadad}$ are designated as **HF attack packets** and zeroed out during recovery. The remaining level-6 packets are preserved as-is to retain the motion signal. This conservative approach avoids distorting benign data but cannot remove low-frequency attack interference.
+**Single-IMU mode:** Only anomalous HF packets are used
+to estimate attack interference. The wavelet packets
+containing motion signals are preserved.
 
-**Multi-IMU mode:** All level-6 wavelet packets are treated as **LF attack packets** and replaced with the corresponding coefficients from a redundant (reserved) IMU instance. Since the reserved IMU is unlikely to experience the *same* attack interference in the exact same time-frequency bins, its coefficients provide a clean substitute — enabling removal of even low-frequency interference without distorting the motion signal.
+**Multi-IMU mode:** Anomalous LF packets are recovered
+using the corresponding coefficients from a paired IMU,
+provided that these coefficients do not contain attack
+interference. Anomalous HF packets are handled in the same
+way as in single-IMU mode. Attack-free packets remain
+unaffected by the recovery process.
