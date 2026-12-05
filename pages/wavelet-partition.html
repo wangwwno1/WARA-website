@@ -305,6 +305,8 @@ window.Quarto = {
 <figcaption>3-Level Wavelet Packet Decomposition</figcaption>
 </figure>
 </div>
+<p>WARA first decomposes incoming IMU measurements into wavelet packets and uses CUSUM-based detectors to identify anomalous packets. It estimates attack interference from these packets and reconstructs the estimated interference in the time domain. Subtracting this estimate from the compromised measurements yields the recovered measurements, which are then supplied to the autopilot for state estimation and flight control.</p>
+<p>The detector configuration is described in <a href="../pages/detector-parameters.html">Detector Parameter Selection</a>.</p>
 </section>
 <section id="the-mallat-algorithm" class="level2">
 <h2 class="anchored" data-anchor-id="the-mallat-algorithm">The Mallat Algorithm</h2>
@@ -351,7 +353,18 @@ window.Quarto = {
 <p><strong>2. Online Decomposition</strong></p>
 <p>For each new sensor sample <span class="math inline">\(\tilde{x}(t)\)</span>: 1. Shift the root node buffer and insert <span class="math inline">\(\tilde{x}(t)\)</span> at the end 2. Traverse the tree depth-first. For each non-root node: - Manage buffer shift (propagated from parent) - Slice the parent’s input buffer starting at <span class="math inline">\(i_{start}(t)\)</span> - Apply the Mallat decomposition (Eq.1) to produce <span class="math inline">\(w[k]\)</span> - Store the coefficients in the current node’s buffer</p>
 <p><strong>3. Online Reconstruction with Recovery</strong></p>
-<p>For each new sample from the primary IMU: 1. Traverse the tree depth-first. At each leaf node: - If the node is <strong>anomalous and LF</strong>: subtract the corresponding coefficient from a redundant IMU instance, cancelling out benign motion while preserving the attack residual - If the node is <strong>anomalous and HF</strong>: zero out the coefficients (attack-only band) - If the node is <strong>attack-free</strong>: preserve coefficients as-is 2. When both children of a parent node are ready, reconstruct the parent’s output via the Mallat synthesis equations (Eqs.2–3), propagating upward 3. Read the recovered attack estimate <span class="math inline">\(\hat{A}_P(t)\)</span> from the root node’s reconstruction buffer 4. Return <span class="math inline">\(\hat{x}_P(t) = \tilde{x}_P(t) - \hat{A}_P(t)\)</span> — the recovered benign measurement</p>
+<p>For each new sample from the primary IMU:</p>
+<ol type="1">
+<li>Traverse the tree depth-first. At each leaf node:
+<ul>
+<li>If the node is <strong>anomalous and LF</strong>: subtract the corresponding coefficient from a paired IMU to cancel the shared motion component and estimate the attack interference.</li>
+<li>If the node is <strong>anomalous and HF</strong>: retain the coefficients to estimate the interference in this band.</li>
+<li>If the node is <strong>attack-free</strong>: set the coefficients to zero to exclude benign signals from the estimated attack interference.</li>
+</ul></li>
+<li>When both children of a parent node are ready, reconstruct the parent’s output via the Mallat synthesis equations, propagating upward.</li>
+<li>Read the estimated attack interference <span class="math inline">\(\hat{A}_P(t)\)</span> from the root node’s reconstruction buffer.</li>
+<li>Obtain the recovered measurement <span class="math inline">\(\hat{x}_P(t) = \tilde{x}_P(t) - \hat{A}_P(t)\)</span>.</li>
+</ol>
 </section>
 </section>
 <section id="wpt-partition" class="level2">
@@ -434,8 +447,8 @@ Removed by the autopilot’s hardware low-pass filter; not processed.
 <section id="single-imu-vs.-multi-imu-mode" class="level3">
 <h3 class="anchored" data-anchor-id="single-imu-vs.-multi-imu-mode">Single-IMU vs.&nbsp;Multi-IMU Mode</h3>
 <p>The assignment of level-6 wavelet packets depends on whether a redundant IMU instance is available:</p>
-<p><strong>Single-IMU mode:</strong> Wavelet packets <span class="math inline">\(w_{aaaddd}\)</span> through <span class="math inline">\(w_{aaadad}\)</span> are designated as <strong>HF attack packets</strong> and zeroed out during recovery. The remaining level-6 packets are preserved as-is to retain the motion signal. This conservative approach avoids distorting benign data but cannot remove low-frequency attack interference.</p>
-<p><strong>Multi-IMU mode:</strong> All level-6 wavelet packets are treated as <strong>LF attack packets</strong> and replaced with the corresponding coefficients from a redundant (reserved) IMU instance. Since the reserved IMU is unlikely to experience the <em>same</em> attack interference in the exact same time-frequency bins, its coefficients provide a clean substitute — enabling removal of even low-frequency interference without distorting the motion signal.</p>
+<p><strong>Single-IMU mode:</strong> Only anomalous HF packets are used to estimate attack interference. The wavelet packets containing motion signals are preserved.</p>
+<p><strong>Multi-IMU mode:</strong> Anomalous LF packets are recovered using the corresponding coefficients from a paired IMU, provided that these coefficients do not contain attack interference. Anomalous HF packets are handled in the same way as in single-IMU mode. Attack-free packets remain unaffected by the recovery process.</p>
 
 
 
